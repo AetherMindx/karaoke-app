@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simple Karaoke App with Recording</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e5e7eb; margin:0; padding:0; }
+    .container { max-width: 1100px; margin: auto; padding: 24px; }
+    .card { background:#111827; padding:16px; border-radius:12px; margin-bottom:16px; }
+    .lyrics { height: 300px; overflow:auto; background:#0b1220; padding:12px; border-radius:12px; }
+    .line { padding:8px; margin:4px 0; border-radius:8px; }
+    .line.active { background:#22d3ee33; color:#fff; }
+    button { margin:4px; padding:8px 14px; border:none; border-radius:6px; cursor:pointer; font-weight:600; }
+    button.primary { background:#22d3ee; color:#111; }
+    button.secondary { background:#444; color:#eee; }
+    button.danger { background:#f87171; color:#111; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎤 Simple Karaoke + Recording</h1>
+
+    <div class="card">
+      <label>Audio file:</label>
+      <input id="audioFile" type="file" accept="audio/*"><br><br>
+      <label>Lyrics (LRC or plain text):</label>
+      <textarea id="lrcText" rows="8" style="width:100%;"></textarea><br>
+      <button id="loadBtn" class="primary">Load Lyrics</button>
+    </div>
+
+    <div class="card">
+      <button id="playBtn" class="primary">Play</button>
+      <button id="recBtn" class="secondary">Start Recording</button>
+      <button id="stopRecBtn" class="danger" disabled>Stop Recording</button>
+      <span id="recStatus"></span>
+      <br>
+      <audio id="audio" controls style="width:100%; margin-top:8px;"></audio>
+    </div>
+
+    <div class="card">
+      <h3>Lyrics</h3>
+      <div id="lyrics" class="lyrics"></div>
+    </div>
+
+    <div class="card">
+      <h3>Recorded Performance</h3>
+      <audio id="recordingPlayback" controls style="width:100%;"></audio>
+    </div>
+  </div>
+
+<script>
+  const audio = document.getElementById('audio');
+  const playBtn = document.getElementById('playBtn');
+  const lrcText = document.getElementById('lrcText');
+  const lyricsEl = document.getElementById('lyrics');
+
+  // --- Audio file loader ---
+  document.getElementById('audioFile').addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (f){
+      audio.src = URL.createObjectURL(f);
+      audio.load();
+    }
+  });
+
+  // --- Play/Pause ---
+  playBtn.addEventListener('click', ()=>{
+    if(audio.paused){ audio.play(); playBtn.textContent='Pause'; }
+    else { audio.pause(); playBtn.textContent='Play'; }
+  });
+
+  // --- Parse & Display Lyrics ---
+  function parseLRC(text){
+    const lines = text.split(/\n/).filter(Boolean);
+    return lines.map(l=>{ const m=l.match(/\[(\d+):(\d+)(?:\.(\d+))?\](.*)/); if(m){
+      return {time: parseInt(m[1])*60+parseInt(m[2]), text:m[4].trim()};
+    } return {time:null, text:l}; });
+  }
+
+  let entries=[];
+  document.getElementById('loadBtn').addEventListener('click', ()=>{
+    entries = parseLRC(lrcText.value);
+    lyricsEl.innerHTML='';
+    entries.forEach((e,i)=>{
+      const div=document.createElement('div'); div.className='line'; div.textContent=e.text; lyricsEl.appendChild(div);
+    });
+  });
+
+  let active=-1;
+  audio.addEventListener('timeupdate', ()=>{
+    if(!entries.length) return;
+    const t=audio.currentTime;
+    let idx=entries.findIndex(e=>e.time && e.time>t);
+    if(idx===-1) idx=entries.length; idx=Math.max(0,idx-1);
+    if(idx!==active){
+      if(active>=0) lyricsEl.children[active].classList.remove('active');
+      lyricsEl.children[idx].classList.add('active');
+      active=idx;
+      lyricsEl.scrollTop=lyricsEl.children[idx].offsetTop-lyricsEl.clientHeight/2;
+    }
+  });
+
+  // --- Recording with karaoke track + mic ---
+  let mediaRecorder; let recordedChunks=[];
+  const recBtn=document.getElementById('recBtn');
+  const stopRecBtn=document.getElementById('stopRecBtn');
+  const recStatus=document.getElementById('recStatus');
+  const playback=document.getElementById('recordingPlayback');
+
+  recBtn.addEventListener('click', async ()=>{
+    const micStream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const ctx = new AudioContext();
+    const dest = ctx.createMediaStreamDestination();
+
+    // Karaoke track
+    const trackSource = ctx.createMediaElementSource(audio);
+    trackSource.connect(dest);
+    trackSource.connect(ctx.destination);
+
+    // Mic
+    const micSource = ctx.createMediaStreamSource(micStream);
+    micSource.connect(dest);
+
+    // Mix
+    mediaRecorder = new MediaRecorder(dest.stream);
+    recordedChunks=[];
+    mediaRecorder.ondataavailable=e=>{ if(e.data.size>0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop=()=>{
+      const blob=new Blob(recordedChunks,{type:'audio/webm'});
+      playback.src=URL.createObjectURL(blob);
+    };
+    mediaRecorder.start();
+    recStatus.textContent='🎙️ Recording...';
+    recBtn.disabled=true; stopRecBtn.disabled=false;
+  });
+
+  stopRecBtn.addEventListener('click', ()=>{
+    mediaRecorder.stop();
+    recStatus.textContent='✅ Recorded';
+    recBtn.disabled=false; stopRecBtn.disabled=true;
+  });
+</script>
+</body>
+</html>
