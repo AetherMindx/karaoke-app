@@ -4,132 +4,204 @@
   <meta charset="UTF-8">
   <title>Karaoke App</title>
   <style>
-    body { font-family: Arial, sans-serif; text-align: center; padding: 20px; background:#f9f9f9; }
-    h1 { color:#d63384; }
-    audio { margin: 10px; }
-    button, input[type=file] { margin: 5px; padding: 10px 20px; border:none; border-radius:8px; cursor:pointer; font-size:16px; }
-    #playBtn { background:#0d6efd; color:#fff; }
-    #recBtn { background:#198754; color:#fff; }
-    #stopRecBtn { background:#dc3545; color:#fff; }
-    #downloadBtn { background:#6f42c1; color:#fff; }
-    #deleteBtn { background:#fd7e14; color:#fff; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: #fff;
+      text-align: center;
+      padding: 20px;
+    }
+    .lyrics {
+      margin: 20px auto;
+      width: 90%;
+      max-width: 500px;
+      height: 200px;
+      overflow-y: auto;
+      background: #222;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    .line { padding: 5px; }
+    .active { color: #00ff99; font-weight: bold; }
+    button {
+      margin: 5px;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 6px;
+      background: #00bfff;
+      color: white;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    button:disabled { background: #555; cursor: not-allowed; }
+    input[type="file"], textarea {
+      margin: 10px auto;
+      display: block;
+      padding: 8px;
+      border-radius: 5px;
+      border: none;
+    }
   </style>
 </head>
 <body>
 
-  <h1>🎤 Simple Karaoke App</h1>
+  <h1>🎤 Karaoke App</h1>
 
-  <input type="file" id="fileInput" accept="audio/*"><br><br>
+  <h3>Upload Karaoke Track</h3>
+  <input type="file" id="audioFile" accept="audio/*">
+  <br>
+  <audio id="audio" controls></audio>
+  <br>
+  <button id="playBtn">Play</button>
 
-  <audio id="audio" controls></audio><br>
-  <button id="playBtn" disabled>Play</button>
+  <h3>Upload Lyrics (LRC)</h3>
+  <textarea id="lrcText" rows="6" cols="40" placeholder="[00:10] Line 1..."></textarea>
+  <br>
+  <button id="loadBtn">Load Lyrics</button>
 
-  <h2>Recording</h2>
-  <button id="recBtn" disabled>Start Recording</button>
+  <div class="lyrics" id="lyrics"></div>
+
+  <h3>Recording</h3>
+  <button id="recBtn">Start Recording</button>
   <button id="stopRecBtn" disabled>Stop Recording</button>
   <p id="recStatus"></p>
+  <audio id="recordingPlayback" controls></audio>
+  <br>
+  <button id="downloadBtn" disabled>⬇️ Download Recording</button>
+  <button id="deleteBtn" disabled>🗑️ Delete Recording</button>
 
-  <h3>Playback</h3>
-  <audio id="recordingPlayback" controls></audio><br>
-  <button id="downloadBtn" disabled>Download Recording</button>
-  <button id="deleteBtn" disabled>Delete Recording</button>
+<script>
+  const audio = document.getElementById('audio');
+  const playBtn = document.getElementById('playBtn');
+  const lrcText = document.getElementById('lrcText');
+  const lyricsEl = document.getElementById('lyrics');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const deleteBtn = document.getElementById('deleteBtn');
 
-  <script>
-    const audio = document.getElementById('audio');
-    const playBtn = document.getElementById('playBtn');
-    const recBtn = document.getElementById('recBtn');
-    const stopRecBtn = document.getElementById('stopRecBtn');
-    const recStatus = document.getElementById('recStatus');
-    const playback = document.getElementById('recordingPlayback');
-    const downloadBtn = document.getElementById('downloadBtn');
-    const deleteBtn = document.getElementById('deleteBtn');
-    const fileInput = document.getElementById('fileInput');
+  // --- Audio file loader ---
+  document.getElementById('audioFile').addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (f){
+      audio.src = URL.createObjectURL(f);
+      audio.load();
+    }
+  });
 
-    let mediaRecorder;
-    let recordedChunks = [];
-    let currentBlob = null;
-    let audioCtx, dest, micStream, micSource, trackSource;
+  // --- Play/Pause ---
+  playBtn.addEventListener('click', ()=>{
+    if(audio.paused){ audio.play(); playBtn.textContent='Pause'; }
+    else { audio.pause(); playBtn.textContent='Play'; }
+  });
 
-    // Upload track
-    fileInput.addEventListener('change', e => {
-      const file = e.target.files[0];
-      if(file){
-        const url = URL.createObjectURL(file);
-        audio.src = url;
-        playBtn.disabled = false;
-        recBtn.disabled = false;
-        recStatus.textContent = `✅ Track loaded: ${file.name}`;
+  // --- Parse & Display Lyrics ---
+  function parseLRC(text){
+    const lines = text.split(/\n/).filter(Boolean);
+    return lines.map(l=>{
+      const m=l.match(/\[(\d+):(\d+)(?:\.(\d+))?\](.*)/);
+      if(m){
+        return {time: parseInt(m[1])*60+parseInt(m[2]), text:m[4].trim()};
       }
+      return {time:null, text:l};
     });
+  }
 
-    // Play / Pause
-    playBtn.addEventListener('click', ()=>{
-      if(audio.paused){ audio.play(); playBtn.textContent='Pause'; }
-      else { audio.pause(); playBtn.textContent='Play'; }
+  let entries=[];
+  document.getElementById('loadBtn').addEventListener('click', ()=>{
+    entries = parseLRC(lrcText.value);
+    lyricsEl.innerHTML='';
+    entries.forEach((e,i)=>{
+      const div=document.createElement('div');
+      div.className='line';
+      div.textContent=e.text;
+      lyricsEl.appendChild(div);
     });
+  });
 
-    // Start recording
-    recBtn.addEventListener('click', async ()=>{
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      dest = audioCtx.createMediaStreamDestination();
+  let active=-1;
+  audio.addEventListener('timeupdate', ()=>{
+    if(!entries.length) return;
+    const t=audio.currentTime;
+    let idx=entries.findIndex(e=>e.time && e.time>t);
+    if(idx===-1) idx=entries.length; idx=Math.max(0,idx-1);
+    if(idx!==active){
+      if(active>=0) lyricsEl.children[active].classList.remove('active');
+      lyricsEl.children[idx].classList.add('active');
+      active=idx;
+      lyricsEl.scrollTop=lyricsEl.children[idx].offsetTop-lyricsEl.clientHeight/2;
+    }
+  });
 
-      // Mic
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micSource = audioCtx.createMediaStreamSource(micStream);
-      micSource.connect(dest);
+  // --- Recording with merged mic+music ---
+  let mediaRecorder; 
+  let recordedChunks=[]; 
+  let currentBlob=null;
+  const recBtn=document.getElementById('recBtn');
+  const stopRecBtn=document.getElementById('stopRecBtn');
+  const recStatus=document.getElementById('recStatus');
+  const playback=document.getElementById('recordingPlayback');
 
-      // Track
-      trackSource = audioCtx.createMediaElementSource(audio);
-      trackSource.connect(dest);
-      trackSource.connect(audioCtx.destination);
+  let audioCtx, dest;
 
-      // Make sure track starts from beginning
-      audio.currentTime = 0;
-      audio.play();
+  recBtn.addEventListener('click', async ()=>{
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
-      mediaRecorder = new MediaRecorder(dest.stream);
-      recordedChunks = [];
+    // Create destination for merged output
+    dest = audioCtx.createMediaStreamDestination();
 
-      mediaRecorder.ondataavailable = e => { if(e.data.size > 0) recordedChunks.push(e.data); };
-      mediaRecorder.onstop = () => {
-        currentBlob = new Blob(recordedChunks, { type: 'audio/webm' });
-        playback.src = URL.createObjectURL(currentBlob);
-        downloadBtn.disabled = false;
-        deleteBtn.disabled = false;
-      };
+    // Mic input
+    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const micSource = audioCtx.createMediaStreamSource(micStream);
+    micSource.connect(dest);
 
-      mediaRecorder.start();
-      recStatus.textContent = '🎙️ Recording voice + music...';
-      recBtn.disabled = true;
-      stopRecBtn.disabled = false;
-    });
+    // Music input
+    const trackSource = audioCtx.createMediaElementSource(audio);
+    trackSource.connect(dest);
+    trackSource.connect(audioCtx.destination); // so you can hear it
 
-    // Stop
-    stopRecBtn.addEventListener('click', ()=>{
-      mediaRecorder.stop();
-      recStatus.textContent = '✅ Recorded';
-      recBtn.disabled = false;
-      stopRecBtn.disabled = true;
-    });
+    // Merge mic + music
+    const combinedStream = dest.stream;
 
-    // Delete
-    deleteBtn.addEventListener('click', ()=>{
-      currentBlob = null;
-      playback.src = '';
-      recStatus.textContent = '❌ Deleted';
-      downloadBtn.disabled = true;
-      deleteBtn.disabled = true;
-    });
+    // Recorder
+    mediaRecorder = new MediaRecorder(combinedStream);
+    recordedChunks = [];
+    mediaRecorder.ondataavailable = e => { if (e.data.size>0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      currentBlob = new Blob(recordedChunks, {type:'audio/webm'});
+      playback.src = URL.createObjectURL(currentBlob);
+      downloadBtn.disabled=false;
+      deleteBtn.disabled=false;
+    };
 
-    // Download (WebM)
-    downloadBtn.addEventListener('click', ()=>{
-      if(!currentBlob) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(currentBlob);
-      a.download = 'karaoke_mix.webm';
-      a.click();
-      recStatus.textContent = '✅ Downloaded';
-    });
-  </script>
+    mediaRecorder.start();
+    recStatus.textContent='🎙️ Recording...';
+    recBtn.disabled=true; stopRecBtn.disabled=false;
+  });
+
+  stopRecBtn.addEventListener('click', ()=>{
+    mediaRecorder.stop();
+    recStatus.textContent='✅ Recorded';
+    recBtn.disabled=false; stopRecBtn.disabled=true;
+  });
+
+  // --- Delete recording ---
+  deleteBtn.addEventListener('click', ()=>{
+    currentBlob=null;
+    playback.src='';
+    recStatus.textContent='❌ Deleted';
+    downloadBtn.disabled=true;
+    deleteBtn.disabled=true;
+  });
+
+  // --- Download recording ---
+  downloadBtn.addEventListener('click', ()=>{
+    if(!currentBlob) return;
+    const url = URL.createObjectURL(currentBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'karaoke_recording.webm';
+    a.click();
+    recStatus.textContent='✅ File saved!';
+  });
+</script>
 </body>
 </html>
