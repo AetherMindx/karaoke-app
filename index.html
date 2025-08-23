@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <title>Karaoke App</title>
-  <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.2/dist/ffmpeg.min.js"></script>
   <style>
     body { font-family: Arial, sans-serif; text-align: center; padding: 20px; background:#f9f9f9; }
     h1 { color:#d63384; }
@@ -14,21 +13,15 @@
     #stopRecBtn { background:#dc3545; color:#fff; }
     #downloadBtn { background:#6f42c1; color:#fff; }
     #deleteBtn { background:#fd7e14; color:#fff; }
-    #uploadBtn { background:#20c997; color:#fff; }
-    #recStatus { margin-top:10px; font-weight:bold; }
   </style>
 </head>
 <body>
 
   <h1>🎤 Simple Karaoke App</h1>
 
-  <!-- Upload karaoke track -->
-  <input type="file" id="fileInput" accept="audio/*">
-  <br><br>
+  <input type="file" id="fileInput" accept="audio/*"><br><br>
 
-  <!-- Karaoke track -->
-  <audio id="audio" controls></audio>
-  <br>
+  <audio id="audio" controls></audio><br>
   <button id="playBtn" disabled>Play</button>
 
   <h2>Recording</h2>
@@ -37,9 +30,8 @@
   <p id="recStatus"></p>
 
   <h3>Playback</h3>
-  <audio id="recordingPlayback" controls></audio>
-  <br>
-  <button id="downloadBtn" disabled>Download MP3</button>
+  <audio id="recordingPlayback" controls></audio><br>
+  <button id="downloadBtn" disabled>Download Recording</button>
   <button id="deleteBtn" disabled>Delete Recording</button>
 
   <script>
@@ -58,7 +50,7 @@
     let currentBlob = null;
     let audioCtx, dest, micStream, micSource, trackSource;
 
-    // --- Upload karaoke track ---
+    // Upload track
     fileInput.addEventListener('change', e => {
       const file = e.target.files[0];
       if(file){
@@ -70,13 +62,13 @@
       }
     });
 
-    // --- Play/Pause karaoke track ---
+    // Play / Pause
     playBtn.addEventListener('click', ()=>{
       if(audio.paused){ audio.play(); playBtn.textContent='Pause'; }
       else { audio.pause(); playBtn.textContent='Play'; }
     });
 
-    // --- Start Recording (mix mic + music) ---
+    // Start recording
     recBtn.addEventListener('click', async ()=>{
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       dest = audioCtx.createMediaStreamDestination();
@@ -86,17 +78,19 @@
       micSource = audioCtx.createMediaStreamSource(micStream);
       micSource.connect(dest);
 
-      // Background music
+      // Track
       trackSource = audioCtx.createMediaElementSource(audio);
       trackSource.connect(dest);
       trackSource.connect(audioCtx.destination);
 
-      // Start recording
+      // Make sure track starts from beginning
+      audio.currentTime = 0;
+      audio.play();
+
       mediaRecorder = new MediaRecorder(dest.stream);
       recordedChunks = [];
 
       mediaRecorder.ondataavailable = e => { if(e.data.size > 0) recordedChunks.push(e.data); };
-
       mediaRecorder.onstop = () => {
         currentBlob = new Blob(recordedChunks, { type: 'audio/webm' });
         playback.src = URL.createObjectURL(currentBlob);
@@ -110,7 +104,7 @@
       stopRecBtn.disabled = false;
     });
 
-    // --- Stop recording ---
+    // Stop
     stopRecBtn.addEventListener('click', ()=>{
       mediaRecorder.stop();
       recStatus.textContent = '✅ Recorded';
@@ -118,7 +112,7 @@
       stopRecBtn.disabled = true;
     });
 
-    // --- Delete recording ---
+    // Delete
     deleteBtn.addEventListener('click', ()=>{
       currentBlob = null;
       playback.src = '';
@@ -127,27 +121,15 @@
       deleteBtn.disabled = true;
     });
 
-    // --- Download as MP3 ---
-    downloadBtn.addEventListener('click', async ()=>{
+    // Download (WebM)
+    downloadBtn.addEventListener('click', ()=>{
       if(!currentBlob) return;
-
-      const { createFFmpeg, fetchFile } = FFmpeg;
-      const ffmpeg = createFFmpeg({ log: true });
-      recStatus.textContent = '⏳ Converting to MP3...';
-      await ffmpeg.load();
-
-      ffmpeg.FS('writeFile','input.webm', await fetchFile(currentBlob));
-      await ffmpeg.run('-i','input.webm','output.mp3');
-      const data = ffmpeg.FS('readFile','output.mp3');
-
-      const url = URL.createObjectURL(new Blob([data.buffer], { type: 'audio/mp3' }));
       const a = document.createElement('a');
-      a.href = url;
-      a.download = 'karaoke_mix.mp3';
+      a.href = URL.createObjectURL(currentBlob);
+      a.download = 'karaoke_mix.webm';
       a.click();
-      recStatus.textContent = '✅ MP3 ready!';
+      recStatus.textContent = '✅ Downloaded';
     });
   </script>
-
 </body>
 </html>
